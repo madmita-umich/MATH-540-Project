@@ -1,0 +1,33 @@
+A. data efficiency
+   plain episodes=  1 snapshots~    40 eig_err=0.6339 success=  0.0%
+   plain episodes=  2 snapshots~    80 eig_err=0.0597 success= 38.9%
+   plain episodes=  3 snapshots~   120 eig_err=0.0695 success= 72.2%
+   plain episodes=  5 snapshots~   200 eig_err=0.0621 success=100.0%
+   plain episodes= 10 snapshots~   400 eig_err=0.0442 success=100.0%
+   plain episodes= 20 snapshots~   800 eig_err=0.0400 success=100.0%
+   plain episodes= 40 snapshots~  1600 eig_err=0.0403 success=100.0%
+   TLS  episodes=  1 snapshots~    40 eig_err=1.5003 success=  0.0%
+   TLS  episodes=  2 snapshots~    80 eig_err=0.0262 success=100.0%
+   TLS  episodes=  3 snapshots~   120 eig_err=0.0215 success= 66.7%
+   TLS  episodes=  5 snapshots~   200 eig_err=0.0066 success=100.0%
+   TLS  episodes= 10 snapshots~   400 eig_err=0.0046 success=100.0%
+   TLS  episodes= 20 snapshots~   800 eig_err=0.0022 success=100.0%
+   TLS  episodes= 40 snapshots~  1600 eig_err=0.0018 success=100.0%
+B. noise tolerance
+   plain noise=0.000 eig_err=0.0012 success=100.0% settle=1.66s
+   plain noise=0.002 eig_err=0.0064 success=100.0% settle=1.79s
+   plain noise=0.005 eig_err=0.0403 success=100.0% settle=3.07s
+   plain noise=0.010 eig_err=0.1448 success=  8.3% settle=7.22s
+   plain noise=0.020 eig_err=0.3984 success=  0.0% settle=nans
+   plain noise=0.050 eig_err=0.7793 success=  0.0% settle=nans
+   TLS  noise=0.000 eig_err=0.0012 success=100.0% settle=1.66s
+   TLS  noise=0.002 eig_err=0.0011 success=100.0% settle=1.65s
+   TLS  noise=0.005 eig_err=0.0018 success=100.0% settle=1.68s
+   TLS  noise=0.010 eig_err=0.0036 success=100.0% settle=1.83s
+   TLS  noise=0.020 eig_err=0.0105 success=100.0% settle=2.90s
+   TLS  noise=0.050 eig_err=0.0423 success= 19.4% settle=7.87s
+C. SVD truncation on a high-dimensional sensor array
+   no truncation                    model size  50  eig_err(best 4)=0.1997
+   SVD truncated (p=5, r=4)         model size   4  eig_err(best 4)=0.2100
+   SVD truncated + TLS              model size   4  eig_err(best 4)=0.0030
+Done. Results in C:\Users\Sunita\DMDc_Robotic_Control\results
