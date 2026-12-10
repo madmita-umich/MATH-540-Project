@@ -21,6 +21,7 @@ pip install -r requirements.txt        # numpy, scipy, matplotlib (already insta
 python run_pipeline.py --tls           # objectives 1-5, ~20 s  -> results/summary.md + fig1-fig5
 python run_experiments.py              # robustness studies, ~1 min -> fig6-fig8 + experiments.csv
 python -m unittest -v                  # 6 unit tests
+python make_presentation.py              # rebuild the presentation (needs: pip install python-pptx)
 ```
 
 Useful options for `run_pipeline.py`:
@@ -31,7 +32,7 @@ Useful options for `run_pipeline.py`:
 | `--tls` | turn on total-least-squares SVD denoising | off |
 | `--episodes 10` | number of data-collection bursts | 40 |
 | `--steps 40` | samples per burst (dt = 0.01 s) | 40 |
-| `--rank gd` | SVD truncation rule: integer, `gd` (Gavish–Donoho) or energy e.g. `0.999` | keep all |
+| `--rank gd` | SVD truncation rule: integer, `gd` (optimal hard threshold) or energy e.g. `0.999` | keep all |
 | `--trials 40` | random initial conditions in the closed-loop benchmark | 40 |
 
 Try `python run_pipeline.py --noise 0.02` (without `--tls`) and then with `--tls`: the
@@ -52,6 +53,8 @@ DMDc_Robotic_Control/
 │   └── control.py                 LQR, baselines, closed-loop benchmark     (Obj. 5)
 ├── run_pipeline.py                runs objectives 1-5 end to end
 ├── run_experiments.py             data-efficiency / noise / sensor-SVD studies
+├── make_presentation.py           builds DMDc_LQR_Presentation.pptx (10 slides + speaker notes)
+├── DMDc_LQR_Presentation.pptx     the project presentation
 ├── tests/test_dmdc.py             unit tests
 └── results/                       generated figures, summary.md, experiments.csv
 ```
@@ -76,80 +79,102 @@ noise). "Persistent excitation" means the input is rich enough to push the syste
 direction, so the data actually contain the information needed to separate A from B. A burst
 is cut short if the pole passes about 34°.
 
-The bursts are stacked into the three DMDc data matrices:
+The bursts are stacked into the three DMDc snapshot matrices. The notation follows the
+MATH/BIOINF 540 course notes and Proctor, Brunton & Kutz (2016):
 
 ```
-X  = [x_1  x_2 ... x_m]      states at step k        (4 × m)
-X' = [x_2  x_3 ... x_m+1]    states at step k+1      (4 × m)
-U  = [u_1  u_2 ... u_m]      inputs at step k        (1 × m)
+X  = [x_1  x_2 ... x_{m-1}]     state snapshots x_k              (n × m-1) = (4 × 1,600)
+X' = [x_2  x_3 ... x_m]         time-shifted snapshots x_{k+1}   (n × m-1) = (4 × 1,600)
+Υ  = [u_1  u_2 ... u_{m-1}]     control snapshots u_k            (l × m-1) = (1 × 1,600)
 ```
+
+Here n = 4 states and l = 1 control. Each column is one snapshot pair (x_k, u_k) → x_{k+1},
+so columns from different bursts can simply be placed side by side. In the code, Υ is
+`Upsilon` and X' is `Xp`.
 
 Gaussian **measurement noise** (`--noise`) is added to what is "recorded", not to the
 physics, the same way a real sensor works.
 
 ### Objective 2: SVD truncation (`dmdc.py`)
 
-We look for `x_{k+1} = A x_k + B u_k`, i.e. `X' = [A B] Ω` with `Ω = [X; U]`. The
-least-squares answer `[A B] = X' Ω⁺` needs a pseudo-inverse, which we compute with the
-**Singular Value Decomposition** `Ω = Ũ Σ̃ Ṽᵀ`. Small singular values are mostly noise.
-Inverting them (1/σ) blows that noise up, so we **truncate**: keep only the top *p* of them.
+We look for the state transition matrix A and control matrix B with
+`x_{k+1} = A x_k + B u_k`, i.e. `X' ≈ AX + BΥ = GΩ` with `G = [A B]` and `Ω = [X; Υ]`.
+The least-squares answer `G = X'Ω†` needs a pseudoinverse, which we compute with the
+**Singular Value Decomposition of the input space** `Ω ≈ Ũ Σ̃ Ṽ*` (∗ is the conjugate
+transpose, which is just the transpose ᵀ for our real data). Small singular values are mostly
+noise. Inverting them (1/σ) blows that noise up, so we **truncate**: keep only the first *p*.
 Rank rules you can choose from:
 
 * a fixed integer,
-* an energy fraction (keep e.g. 99.9% of Σσ²),
-* **Gavish–Donoho optimal hard threshold** (`gd`), which picks *p* automatically from
-  the noise floor.
+* an energy fraction (keep e.g. 99.9% of Σσ²), as on a scree plot,
+* the **optimal hard threshold** (`gd`, Gavish & Donoho 2014), which picks *p* automatically
+  from the noise floor.
 
-A second SVD, of X', gives an orthonormal basis Û (rank *r*) for a **reduced-order
-model** `Ã = ÛᵀAÛ, B̃ = ÛᵀB`. With 4 directly measured states this doesn't shrink anything.
-SVD becomes essential when the robot logs **many redundant channels**, as shown in
-Experiment C, where 50 noisy sensor channels are reduced to the true 4 dimensions.
+A second SVD, of the output space `X' ≈ Û Σ̂ V̂*` (truncated to rank *r*), gives the basis Û
+for a **reduced-order model** `Ã = Û*ĀÛ, B̃ = Û*B̄`. With 4 directly measured states r = 4,
+so this doesn't shrink anything. SVD becomes essential when the robot logs **many redundant
+channels**, as shown in Experiment C, where 50 noisy sensor channels are reduced to the true
+4 dimensions.
 
-**TLS denoising (`--tls`).** Ordinary least squares assumes only X' is noisy, but X is
-noisy too. That systematically *shrinks* the identified eigenvalues: the falling pole looks
-less unstable than it is, so the LQR gain comes out too weak. Total-least-squares fixes this.
-It stacks `[X; U; X']`, which has rank exactly 5 when the data are noise-free, keeps its top
-5 SVD components, and only then runs DMDc. This is the single biggest factor in noise
-tolerance (see Experiment B).
+**TLS de-noising (`--tls`, our addition to standard DMDc).** Ordinary least squares assumes
+only X' is noisy, but X is noisy too. That systematically *shrinks* the identified
+eigenvalues: the falling pole looks less unstable than it is, so the LQR gain comes out too
+weak. Total least squares fixes this. It stacks `[X; Υ; X']`, which has rank exactly
+n + l = 5 when the data are noise-free, keeps its top 5 SVD components, and only then runs
+DMDc. This is the single biggest factor in noise tolerance (see Experiment B).
 
 ### Objective 3: DMDc model identification (`dmdc.py`)
 
-Following Proctor, Brunton & Kutz (2016), split Ũ into a state part Ũ₁ and an input
-part Ũ₂:
+Following the course's DMDc algorithm (Proctor, Brunton & Kutz 2016, §3.4), split
+`Ũ = [Ũ₁; Ũ₂]` into its state rows Ũ₁ and control rows Ũ₂:
 
 ```
-A = X' Ṽ Σ̃⁻¹ Ũ₁ᵀ        B = X' Ṽ Σ̃⁻¹ Ũ₂ᵀ
+1. Ω ≈ Ũ Σ̃ Ṽ*                         SVD of the input space, rank p
+2. Ā = X' Ṽ Σ̃⁻¹ Ũ₁*                    approximation of A
+   B̄ = X' Ṽ Σ̃⁻¹ Ũ₂*                    approximation of B
+3. X' ≈ Û Σ̂ V̂*                         SVD of the output space, rank r
+   Ã = Û* Ā Û,   B̃ = Û* B̄              reduced-order model
+4. Ã W = W Λ                           DMD eigenvalues λ (diagonal of Λ)
+5. Φ = X' Ṽ Σ̃⁻¹ Ũ₁* Û W                DMD modes
 ```
 
-This is the step **standard DMD cannot do**. Standard DMD fits `X' ≈ A X` and ignores u, so
-the effect of the input gets wrongly folded into A. `fig3_eigenvalues.png` shows this: the
-blue triangles (plain DMD) are visibly off, including fake oscillatory eigenvalues, while
-DMDc (red ×) lands on the true values (black ○).
+The code in `dmdc()` follows these steps with the same names (`U_tilde1`, `A_bar`,
+`U_hat`, `A_tilde`, `Lambda`, `Phi`, …).
 
-The identified model is discrete-time (one 10 ms step). The proposal asks for a
-**continuous** LQR, so `DMDcModel.continuous()` converts it exactly with the matrix
-logarithm: `expm([[A_c, B_c],[0,0]]·dt) = [[A, B],[0, I]]`.
+Step 2 is what **standard DMD cannot do**. Standard DMD fits `X' ≈ AX` (A ≈ X'X†) and
+ignores the controls, so the effect of the input gets wrongly folded into A.
+`fig3_eigenvalues.png` shows this: the blue triangles (plain DMD) are visibly off, including
+fake oscillatory eigenvalues, while DMDc (red ×) lands on the true values (black ○).
+
+The identified model is discrete-time (one Δt = 10 ms step). The proposal asks for a
+**continuous** LQR, so `DMDcModel.continuous()` converts it exactly. Following Kutz et al.
+(2016, eq. 1.7), `Ā = exp(𝒜Δt)`, and the control matrix is included through the
+zero-order-hold block matrix: `exp([[𝒜, ℬ], [0, 0]]·Δt) = [[Ā, B̄], [0, I]]`, so a matrix
+logarithm gives the continuous-time 𝒜 and ℬ.
 
 ### Objective 4: Controllability and spectrum analysis (`analysis.py`)
 
-* **Eigenvalues.** Discrete |λ| > 1, or continuous Re(s) > 0, means unstable. The model finds
-  the pole's unstable mode at s ≈ +4.95 (true value +5.04) and the stable mirror mode at
-  s ≈ −5.08 (true value −5.06).
-* **Kalman controllability matrix** `C = [B, AB, A²B, A³B]`. Rank 4 means that one force on
-  the cart can steer all four states.
+* **Eigenvalues.** DMD eigenvalues with |λ| > 1, or equivalently continuous-time eigenvalues
+  `ω = ln(λ)/Δt` with Re(ω) > 0, are unstable. The model finds the pole's unstable eigenvalue
+  at ω ≈ +4.95 (true value +5.04) and the stable mirror mode at ω ≈ −5.08 (true value −5.06).
+* **Kalman's rank condition.** The controllability matrix `C = [B, AB, A²B, …, Aⁿ⁻¹B]` must
+  satisfy rank(C) = n. Here rank(C) = 4, so one force on the cart can steer all four states.
 * **"How controllable"** goes beyond yes/no. We report the condition number of C and the
-  eigenvalues of the 1-second **controllability Gramian** `W = Σ AᵏBBᵀ(Aᵀ)ᵏ`. Its smallest
-  eigenvalue measures how much energy the hardest direction needs.
-* **Network view** (Liu, Slotine & Barabási 2011). The minimum number of independent actuators
-  ("driver nodes") is the largest geometric multiplicity of A's eigenvalues. Here it is 1, so
-  a single motor is enough.
+  **controllability Gramian** over K = 100 steps (1 s), `W_c = Σ_{k=0}^{K−1} AᵏBBᵀ(Aᵏ)ᵀ`, as in
+  PS4. Its trace tr(W_c) measures average controllability, and its smallest eigenvalue
+  measures how much energy the hardest direction needs.
+* **Network view** (Liu, Slotine & Barabási 2011). The minimum number of driver nodes N_D is
+  the largest geometric multiplicity of A's eigenvalues. Here N_D = 1, so a single motor is
+  enough.
 
 The DMDc model matches the true linearisation on all of these (table in `results/summary.md`).
 
 ### Objective 5: LQR synthesis and closed-loop validation (`control.py`)
 
-LQR chooses `u = −Kx` to minimise `∫ xᵀQx + uᵀRu dt`. It does this by solving the Riccati
-equation `AᵀP + PA − PBR⁻¹BᵀP + Q = 0` and setting `K = R⁻¹BᵀP`. We use
+LQR is not covered in the course notes, so this section uses the standard notation of
+Brunton & Kutz (2019). LQR chooses `u = −Kx` to minimise `J = ∫ (xᵀQx + uᵀRu) dt` for the
+continuous-time model (𝒜, ℬ). It does this by solving the Riccati equation
+`𝒜ᵀP + P𝒜 − PℬR⁻¹ℬᵀP + Q = 0` and setting `K = R⁻¹ℬᵀP`. We use
 `Q = diag(10, 1, 100, 1)`, so the pole angle matters most, and `R = 0.1`.
 
 All controllers are then tested on the **true non-linear simulator** with sensor noise and a
@@ -198,7 +223,7 @@ So plain DMDc breaks down around noise 0.01, while SVD/TLS denoising holds up to
 
 **Experiment C: SVD on high-dimensional sensors** (`fig8`). The 4-D state is observed
 through 50 noisy, mixed sensor channels. The singular value plot shows **5 dominant values
-(4 states + 1 input) followed by a flat noise floor**. Gavish–Donoho finds p = 5 automatically,
+(4 states + 1 input) followed by a flat noise floor**. The optimal hard threshold finds p = 5 automatically,
 and the model shrinks from 50×50 to 4×4. Truncation alone still leaves some noise bias in one
 eigenvalue. Truncation plus TLS recovers all 4 true eigenvalues (error 0.003). Without
 truncation you get 50 meaningless eigenvalues clustered near zero.
@@ -207,8 +232,8 @@ truncation you get 50 meaningless eigenvalues clustered near zero.
 
 ## 5. Honest limitations and ideas for extending the project
 
-* **Slow cart modes are poorly identified.** The true model has eigenvalues at s = 0 (cart
-  position) and s ≈ −0.08 (friction). DMDc estimates about +0.18 and −0.19. With 0.4 s
+* **Slow cart modes are poorly identified.** The true model has eigenvalues at ω = 0 (cart
+  position) and ω ≈ −0.08 (friction). DMDc estimates about +0.18 and −0.19. With 0.4 s
   bursts, a mode whose time constant is many seconds barely shows up in the data. It doesn't
   hurt the LQR, because the controller dominates those modes, but **longer bursts or
   closed-loop data collection** would fix it.
@@ -218,7 +243,7 @@ truncation you get 50 meaningless eigenvalues clustered near zero.
   miscalibration, unmodelled friction or motor dynamics in `cartpole.py`, or a soft or
   flexible robot.
 * **Full-state measurement is assumed.** A next step is LQR in the reduced coordinates
-  `z = Ûᵀy` of Experiment C (controller acting directly on 50 sensors), or adding a Kalman
+  `x̃ = Û*y` of Experiment C (controller acting directly on 50 sensors), or adding a Kalman
   filter (LQG).
 * **Linear model, small angles.** The LQR is tuned for near-upright operation. Starting
   beyond about 25° needs a swing-up controller or a lifted, Koopman-style model (e.g. extra

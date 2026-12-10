@@ -7,12 +7,13 @@ near upright and are driven by a random, persistently exciting input. This is
 how you would collect data on a real robot (e.g. catch the pole by hand, let
 it go, log for half a second, repeat).
 
-Output (the DMDc data matrices, using the notation of Proctor et al. 2016):
-    X  (n x m)  states   x_k
-    Xp (n x m)  states   x_{k+1}   ("X prime")
-    U  (q x m)  inputs   u_k
+Output (the DMDc snapshot matrices; notation of the course notes and
+Proctor et al. 2016):
+    X       (n x m-1)  state snapshots         x_k
+    Xp      (n x m-1)  time-shifted snapshots  x_{k+1}   (X')
+    Upsilon (l x m-1)  control snapshots       u_k
 Columns from different episodes are simply concatenated; each column is a
-valid (x_k, u_k) -> x_{k+1} triple, which is all DMDc needs.
+valid (x_k, u_k) -> x_{k+1} snapshot pair, which is all DMDc needs.
 """
 from dataclasses import dataclass
 
@@ -25,7 +26,7 @@ from .cartpole import CartPoleParams, step, N_STATES
 class SnapshotData:
     X: np.ndarray
     Xp: np.ndarray
-    U: np.ndarray
+    Upsilon: np.ndarray
     dt: float
     episodes: list          # list of (states (n x T+1), inputs (1 x T)) for plotting
 
@@ -95,7 +96,7 @@ def generate_snapshots(prm: CartPoleParams = CartPoleParams(),
         Us.append(u_seq[None, :used])
         episodes.append((traj, u_seq[None, :used]))
     X = np.hstack(Xs) if Xs else np.zeros((N_STATES, 0))
-    return SnapshotData(X=X, Xp=np.hstack(Xps), U=np.hstack(Us), dt=dt, episodes=episodes)
+    return SnapshotData(X=X, Xp=np.hstack(Xps), Upsilon=np.hstack(Us), dt=dt, episodes=episodes)
 
 
 def lift_to_sensors(X: np.ndarray, n_sensors: int, noise_std: float,

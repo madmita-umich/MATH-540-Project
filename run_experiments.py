@@ -36,8 +36,8 @@ Q, R = default_weights()
 
 def evaluate(data, tls, trials, noise):
     """Identify -> LQR -> closed-loop test. Returns (eig error, success, settle)."""
-    m = dmdc(data.X, data.Xp, data.U, DT, tls=tls)
-    err = eig_match_error(m.eigvals, LAM_TRUE)
+    m = dmdc(data.X, data.Xp, data.Upsilon, DT, tls=tls)
+    err = eig_match_error(m.lam, LAM_TRUE)
     try:
         A, B = m.continuous()
         K, _ = lqr_continuous(A, B, Q, R)
@@ -129,34 +129,34 @@ def exp_sensor_svd(rows, n_sensors=50, noise=0.05):
     for traj, u in clean.episodes:
         Y = C @ traj + noise * rng.standard_normal((n_sensors, traj.shape[1]))
         Xs.append(Y[:, :-1]); Xps.append(Y[:, 1:]); Us.append(u)
-    X, Xp, U = np.hstack(Xs), np.hstack(Xps), np.hstack(Us)
+    X, Xp, Upsilon = np.hstack(Xs), np.hstack(Xps), np.hstack(Us)
 
-    full = dmdc(X, Xp, U, DT)                                   # no truncation
-    auto = dmdc(X, Xp, U, DT, rank_omega="gd", rank_xp=4)       # Gavish-Donoho + r = 4
+    full = dmdc(X, Xp, Upsilon, DT)                                   # no truncation
+    auto = dmdc(X, Xp, Upsilon, DT, rank_omega="gd", rank_xp=4)  # optimal hard threshold + r = 4
     # TLS on the reduced coordinates (project first, then denoise)
-    Uh = auto.U_hat
-    tls = dmdc(Uh.T @ X, Uh.T @ Xp, U, DT, tls=True)
-    for name, m, lam in [("no truncation", full, full.eigvals),
-                         (f"SVD truncated (p={auto.p}, r={auto.r})", auto, auto.eigvals),
-                         ("SVD truncated + TLS", tls, tls.eigvals)]:
+    U_hat = auto.U_hat
+    tls = dmdc(U_hat.T @ X, U_hat.T @ Xp, Upsilon, DT, tls=True)
+    for name, m, lam in [("no truncation", full, full.lam),
+                         (f"SVD truncated (p={auto.p}, r={auto.r})", auto, auto.lam),
+                         ("SVD truncated + TLS", tls, tls.lam)]:
         # compare the 4 eigenvalues closest to the true ones
         sel = lam[np.argsort(np.min(np.abs(lam[:, None] - LAM_TRUE[None, :]), axis=1))[:4]]
         e = eig_match_error(sel, LAM_TRUE)
-        print(f"   {name:32s} model size {m.A_r.shape[0]:3d}  eig_err(best 4)={e:.4f}")
+        print(f"   {name:32s} model size {m.A_tilde.shape[0]:3d}  eig_err(best 4)={e:.4f}")
         rows.append(["sensor_svd", name, 40, X.shape[1], noise, 0, e, np.nan, np.nan])
 
     fig, ax = plt.subplots(1, 2, figsize=(12, 4.5))
     s = full.sigma_omega
     ax[0].semilogy(range(1, len(s) + 1), s, "o-", ms=4)
-    ax[0].axvline(auto.p + 0.5, color="r", ls="--", label=f"Gavish-Donoho threshold: keep p = {auto.p}")
+    ax[0].axvline(auto.p + 0.5, color="r", ls="--", label=f"optimal hard threshold: keep p = {auto.p}")
     ax[0].set(xlabel="index", ylabel="singular value",
-              title=f"Omega = [Y; U] from {n_sensors} noisy sensors")
+              title=rf"$\Omega = [Y;\ \Upsilon]$ from {n_sensors} noisy sensors")
     ax[0].legend()
     th = np.linspace(0, 2 * np.pi, 400)
     ax[1].plot(np.cos(th), np.sin(th), "k-", lw=0.6)
-    ax[1].plot(full.eigvals.real, full.eigvals.imag, ".", color="gray", label=f"no truncation ({len(full.eigvals)} eigs)")
-    ax[1].plot(auto.eigvals.real, auto.eigvals.imag, "rx", ms=10, label="SVD truncated (4 eigs)")
-    ax[1].plot(tls.eigvals.real, tls.eigvals.imag, "g+", ms=12, label="truncated + TLS")
+    ax[1].plot(full.lam.real, full.lam.imag, ".", color="gray", label=f"no truncation ({len(full.lam)} eigs)")
+    ax[1].plot(auto.lam.real, auto.lam.imag, "rx", ms=10, label="SVD truncated (4 eigs)")
+    ax[1].plot(tls.lam.real, tls.lam.imag, "g+", ms=12, label="truncated + TLS")
     ax[1].plot(LAM_TRUE.real, LAM_TRUE.imag, "ko", mfc="none", ms=11, label="true")
     ax[1].set(xlabel="Re", ylabel="Im", title="Discrete eigenvalues", aspect="equal")
     ax[1].legend(fontsize=8, loc="lower left")

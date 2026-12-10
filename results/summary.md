@@ -67,6 +67,7 @@ Miscalibrated-LQR (params x1.5)     K = [-10.   -13.21 -98.51 -24.68]
 
 ## Figures
 
+* `fig0_data_bursts.png`
 * `fig1_training_data.png`
 * `fig2_singular_values.png`
 * `fig3_eigenvalues.png`

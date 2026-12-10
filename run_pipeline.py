@@ -33,7 +33,7 @@ def main():
     ap.add_argument("--noise", type=float, default=0.005, help="measurement noise std")
     ap.add_argument("--tls", action="store_true", help="use total-least-squares SVD denoising")
     ap.add_argument("--rank", default=None,
-                    help="SVD truncation for Omega: int, 'gd' (Gavish-Donoho) or energy e.g. 0.9999")
+                    help="SVD truncation for Omega: int, 'gd' (optimal hard threshold) or energy e.g. 0.9999")
     ap.add_argument("--trials", type=int, default=40, help="Monte-Carlo closed-loop trials")
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
@@ -51,12 +51,12 @@ def main():
     print("[1/5] Simulating non-linear cart-pole bursts with persistent excitation...")
     data = generate_snapshots(prm, n_episodes=args.episodes, steps_per_episode=args.steps,
                               dt=dt, noise_std=args.noise, seed=args.seed)
-    print(f"      snapshot matrices: X {data.X.shape}, X' {data.Xp.shape}, U {data.U.shape}")
+    print(f"      snapshot matrices: X {data.X.shape}, X' {data.Xp.shape}, Upsilon {data.Upsilon.shape}")
     plot_training_data(data)
 
     # ------------------------------------------------------ 2+3. SVD + DMDc
     print("[2/5] SVD truncation + [3/5] DMDc identification...")
-    model = dmdc(data.X, data.Xp, data.U, dt, rank_omega=rank, tls=args.tls)
+    model = dmdc(data.X, data.Xp, data.Upsilon, dt, rank_omega=rank, tls=args.tls)
     Ac_true, Bc_true = linearize(prm)
     Ad_true = expm(Ac_true * dt)
     Ac_id, Bc_id = model.continuous()
@@ -64,8 +64,8 @@ def main():
 
     val = generate_snapshots(prm, n_episodes=10, steps_per_episode=args.steps, dt=dt,
                              noise_std=0.0, seed=args.seed + 999)
-    err_1step = one_step_error(model.A, model.B, val.X, val.Xp, val.U)
-    eig_err = eig_match_error(model.eigvals, np.linalg.eigvals(Ad_true))
+    err_1step = one_step_error(model.A_bar, model.B_bar, val.X, val.Xp, val.Upsilon)
+    eig_err = eig_match_error(model.lam, np.linalg.eigvals(Ad_true))
     eig_err_dmd = eig_match_error(np.linalg.eigvals(A_dmd), np.linalg.eigvals(Ad_true))
     print(f"      rank p={model.p}, r={model.r}; eigenvalue error DMDc={eig_err:.4f}, "
           f"plain DMD={eig_err_dmd:.4f}; one-step error={err_1step:.2e}")
@@ -86,7 +86,7 @@ def main():
 
     # ------------------------------------------------ 4. controllability
     print("[4/5] Controllability & spectrum analysis...")
-    rep = controllability_report(model.A, model.B, dt)
+    rep = controllability_report(model.A_bar, model.B_bar, dt)
     rep_true = controllability_report(Ad_true, expm_B(Ac_true, Bc_true, dt), dt)
     lines += ["## Controllability & spectrum", "",
               "| metric | DMDc model | true linearisation |", "|---|---|---|"]
@@ -166,7 +166,7 @@ def plot_singular_values(model):
     fig, ax = plt.subplots(1, 2, figsize=(10, 4))
     ax[0].semilogy(range(1, len(model.sigma_omega) + 1), model.sigma_omega, "o-")
     ax[0].axvline(model.p + 0.5, color="r", ls="--", label=f"kept p = {model.p}")
-    ax[0].set(title="Singular values of Omega = [X; U]", xlabel="index", ylabel="sigma")
+    ax[0].set(title=r"Singular values of $\Omega = [X;\ \Upsilon]$", xlabel="index", ylabel="sigma")
     ax[0].legend()
     s = model.sigma_omega
     ax[1].plot(range(1, len(s) + 1), np.cumsum(s**2) / np.sum(s**2), "o-")
@@ -182,17 +182,17 @@ def plot_eigenvalues(model, Ad_true, A_dmd, dt):
     th = np.linspace(0, 2 * np.pi, 400)
     ax[0].plot(np.cos(th), np.sin(th), "k-", lw=0.7, label="unit circle (stability boundary)")
     for lam, mk, lab in [(np.linalg.eigvals(Ad_true), "ko", "true linearisation"),
-                         (model.eigvals, "rx", "DMDc"),
-                         (np.linalg.eigvals(A_dmd), "b^", "plain DMD (ignores u)")]:
+                         (model.lam, "rx", "DMDc"),
+                         (np.linalg.eigvals(A_dmd), "b^", "plain DMD (no control)")]:
         ax[0].plot(lam.real, lam.imag, mk, ms=9, mfc="none" if mk == "ko" else None, label=lab)
-        s = np.log(lam.astype(complex)) / dt
-        ax[1].plot(s.real, s.imag, mk, ms=9, mfc="none" if mk == "ko" else None, label=lab)
-    ax[0].set(xlim=(0.9, 1.1), ylim=(-0.1, 0.1), title="Discrete-time eigenvalues (zoomed near 1)",
-              xlabel="Re", ylabel="Im")
+        omega = np.log(lam.astype(complex)) / dt          # omega = ln(lambda)/dt (Kutz et al. 2016)
+        ax[1].plot(omega.real, omega.imag, mk, ms=9, mfc="none" if mk == "ko" else None, label=lab)
+    ax[0].set(xlim=(0.9, 1.1), ylim=(-0.1, 0.1), title=r"DMD eigenvalues $\lambda$ (zoomed near 1)",
+              xlabel=r"Re($\lambda$)", ylabel=r"Im($\lambda$)")
     ax[0].legend(fontsize=8)
     ax[1].axvline(0, color="k", lw=0.7)
-    ax[1].set(title="Continuous-time eigenvalues s = ln(lambda)/dt",
-              xlabel="Re(s)  (>0 = unstable)", ylabel="Im(s)")
+    ax[1].set(title=r"Continuous-time eigenvalues $\omega = \ln(\lambda)/\Delta t$",
+              xlabel=r"Re($\omega$)  (>0 = unstable)", ylabel=r"Im($\omega$)")
     ax[1].legend(fontsize=8)
     fig.suptitle("Objective 4: spectrum analysis")
     fig.tight_layout()
